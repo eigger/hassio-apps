@@ -27,7 +27,7 @@ Supports both `aarch64` and `amd64`, using the official release archives verifie
 ## Packaging notes
 
 - Base image: `ghcr.io/hassio-addons/debian-base` (Debian 13 / Trixie, glibc 2.41)
-- Uses `host_dbus: true` (connects to host BlueZ; does not run a second `bluetoothd`), `host_network: true`, `udev: true`, `usb: true`, and `full_access: true` (does **not** set `audio: true`)
+- Uses `host_dbus: true` (connects to host BlueZ; does not run a second `bluetoothd`), `host_network: true`, `udev: true`, and `full_access: true` (does **not** set `audio: true`)
 - Installs `alsa-ucm-conf` alongside PipeWire, WirePlumber, `libspa-0.2-bluetooth`, and MPV
 - Runs an internal PipeWire + WirePlumber session with `monitor.bluez.seat-monitoring` disabled
 - Self-update is automatically disabled because data lives under `/data/bluadio`; updates are managed by Supervisor

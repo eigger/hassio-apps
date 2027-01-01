@@ -31,7 +31,7 @@ This app is marked `stage: experimental` on Home Assistant OS:
 
 ## Hardware access & Protection mode
 
-Home Assistant Supervisor does not provide a dedicated `config.yaml` flag for hotplugged `/dev/input/event*` nodes. This app declares `udev: true`, `usb: true`, and `full_access: true`:
+Home Assistant Supervisor does not provide a dedicated `config.yaml` flag for hotplugged `/dev/input/event*` nodes. This app declares `udev: true` and `full_access: true`:
 
 - **With Protection mode ON (default):** Bluetooth D-Bus discovery/pairing and A2DP audio work without extra device access, but Bluetooth HID events (`/dev/input/event*`) and direct ALSA wired outputs (`/dev/snd/*`) are blocked.
 - **With Protection mode OFF:** The container can read approved Bluetooth HID input nodes (`/dev/input/event*`) and access ALSA wired audio devices (`/dev/snd/*`). Note that `audio: true` is intentionally omitted so Supervisor does not inject PulseAudio configuration over PipeWire.

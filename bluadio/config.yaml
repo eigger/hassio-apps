@@ -12,7 +12,6 @@ init: false
 host_dbus: true
 host_network: true
 udev: true
-usb: true
 full_access: true
 ingress: true
 ingress_port: 8788
