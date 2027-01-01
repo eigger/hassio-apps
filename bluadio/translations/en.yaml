@@ -1,0 +1,13 @@
+configuration:
+  port:
+    name: HTTPS API port
+    description: TCP port on the host where Bluadio serves its HTTPS API (default 8787).
+  log_level:
+    name: Log level
+    description: Verbosity for app, PipeWire, and WirePlumber logs.
+  enable_wired_audio:
+    name: Enable wired audio outputs
+    description: Allow PipeWire/WirePlumber to expose host ALSA outputs (USB DAC, AUX, HDMI). Requires Protection mode off.
+  enable_headset_mic:
+    name: Enable headset microphone roles (HFP/HSP)
+    description: Register HFP/HSP roles in WirePlumber for headset microphones. Disable if A2DP-only output or host audio conflicts occur.

@@ -3,6 +3,7 @@ set -euo pipefail
 
 export XDG_RUNTIME_DIR=/run/bluadio
 export PIPEWIRE_RUNTIME_DIR=/run/bluadio
+PORT="${BLUADIO_PORT:-8787}"
 
 bashio::log.info "Waiting for PipeWire"
 for _ in $(seq 1 60); do
@@ -17,5 +18,5 @@ if ! pw-cli info 0 >/dev/null 2>&1; then
   exit 1
 fi
 
-bashio::log.info "Starting Bluadio service"
-exec /usr/local/bin/bluadio serve --data-dir /data/bluadio --host 0.0.0.0 --port 8787
+bashio::log.info "Starting Bluadio service on port ${PORT}"
+exec /usr/local/bin/bluadio serve --data-dir /data/bluadio --host 0.0.0.0 --port "${PORT}"

@@ -1,12 +1,13 @@
 ---
 name: Upstream bump
 
-# The apps here only repackage upstream release images, so keeping them current
-# means rewriting a pinned tag in the Dockerfile and README plus the add-on
-# version. That covers the add-on base image as well: it pins libcrypto3/libssl3
-# to an exact version, so a stale base breaks `apk add` against the current Alpine
-# index. Dependabot can't see any of those pins — they live behind Docker ARGs —
-# so this job does it and opens the PR.
+# The apps here only repackage upstream release images or binaries, so keeping them
+# current means rewriting pinned tags/versions (and checksums) in the Dockerfile and
+# docs plus the add-on version. That covers the add-on base images as well: the Alpine
+# base pins libcrypto3/libssl3 to an exact version, so a stale base breaks `apk add`
+# against the current Alpine index. Dependabot can't see any of those pins — they live
+# behind Docker ARGs — so this job does it, dispatches validate.yml, and enables
+# squash auto-merge.
 
 on:
   schedule:
@@ -15,6 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -37,23 +39,29 @@ jobs:
     if: github.repository == 'eigger/hassio-apps'
     strategy:
       fail-fast: false
+      # Run one app at a time so each PR starts from the latest master after the
+      # previous PR auto-merges (required status checks have strict: true).
+      max-parallel: 1
       matrix:
         addon: ${{ fromJSON(needs.discover.outputs.tracked) }}
     steps:
       - name: Check out
         uses: actions/checkout@v7
 
-      - name: Look for newer images
+      - name: Look for newer images or releases
         id: bump
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 .github/scripts/pins.py bump --addon ${{ matrix.addon }}
 
-      # A PR opened with GITHUB_TOKEN does not trigger other workflows, so the
-      # validation runs here instead of waiting for a check on the PR.
+      # A PR opened with GITHUB_TOKEN does not trigger pull_request checks, so the
+      # validation runs here and validate.yml is also dispatched on the PR branch.
       - name: Validate pins
         if: steps.bump.outputs.updated == 'true'
         run: python3 .github/scripts/pins.py check
 
       - name: Open pull request
+        id: pr
         if: steps.bump.outputs.updated == 'true'
         uses: peter-evans/create-pull-request@v8
         with:
@@ -67,9 +75,29 @@ jobs:
             ${{ steps.bump.outputs.notes }}
 
             Opened by [`upstream-bump.yml`](.github/workflows/upstream-bump.yml).
-            Packaging is not verified by this job — check the upstream release
-            notes for changed env vars, migrations, or start-up commands before
-            merging.
+            `validate.yml` is dispatched automatically and squash auto-merge is enabled.
+            Packaging is not runtime-verified by this job — check the upstream release
+            notes for changed env vars, migrations, or start-up commands if needed.
           labels: |
             dependencies
             ${{ matrix.addon }}
+
+      - name: Dispatch validation and enable auto-merge
+        if: steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.pull-request-number }}
+          PR_URL: ${{ steps.pr.outputs.pull-request-url }}
+          PR_BRANCH: bot/${{ matrix.addon }}-pins
+        run: |
+          gh pr merge --auto --squash "${PR_URL}"
+          gh workflow run validate.yml --ref "${PR_BRANCH}"
+          for _ in $(seq 1 18); do
+            STATE="$(gh pr view "${PR_NUMBER}" --json state -q .state)"
+            echo "PR #${PR_NUMBER} state: ${STATE}"
+            if [[ "${STATE}" == "MERGED" ]]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::warning::PR #${PR_NUMBER} did not auto-merge within 180s; leaving it open."

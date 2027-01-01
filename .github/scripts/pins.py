@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Keep the container images an app pins in sync with their upstream releases.
+"""Keep the container images and release binaries an app pins in sync with upstream.
 
 Each app in this repo is packaging only: the Dockerfile copies prebuilt upstream
-images in rather than building from source, so "updating the app" means bumping a
-tag wherever it is written down — `<addon>/Dockerfile`, the README, any build
-config an app still has — plus the add-on version in `<addon>/config.yaml`.
+images or downloads signed/checksummed GitHub Release archives rather than building
+from source, so "updating the app" means bumping a tag/version (and checksums)
+wherever it is written down — `<addon>/Dockerfile`, the README/DOCS — plus the
+add-on version in `<addon>/config.yaml`.
 
 Dependabot cannot do that here: its Docker ecosystem only reads literal `FROM`
-lines, and these Dockerfiles resolve every image through `ARG`. Hence this script,
-which rewrites the tag in each file that carries it.
+lines, and these Dockerfiles resolve every image/version through `ARG`. Hence this
+script, which rewrites the pins in each file that carries them.
 
     pins.py check              verify every pin in the repo is self-consistent
-    pins.py bump --addon NAME  pull the newest tags and rewrite the pins
+    pins.py bump --addon NAME  pull the newest tags/releases and rewrite the pins
     pins.py list               apps found in the repo, for the workflow matrices
 
 No third-party dependencies: it runs on a stock `ubuntu-latest` python3.
@@ -38,12 +39,36 @@ BASE_IMAGES = ("hassio-addons/base", "hassio-addons/debian-base")
 # app (folders starting with "." are disabled). Adding or removing an app is just
 # adding or removing its folder — no list to update here or in the workflows.
 #
-# A tracked app is one whose Dockerfile pins GHCR images other than the add-on base
-# image. Those `images` must all publish the same tag (upstream builds and releases
-# them together) and drive the add-on version; the base image, when pinned, is
-# followed too and only bumps the packaging revision. Both are read from the
-# Dockerfile; `release_url` assumes upstream lives at github.com/eigger/<app>.
+# A tracked app is either:
+# 1. One whose Dockerfile pins GHCR images other than the add-on base image. Those
+#    `images` must all publish the same tag and drive the add-on version.
+# 2. One whose Dockerfile pins a GitHub Release binary using:
+#    ARG <PREFIX>_VERSION=<semver>
+#    ARG <PREFIX>_SHA256_ARM64=<64-hex>
+#    ARG <PREFIX>_SHA256_X86_64=<64-hex>
+#    (where <PREFIX> is addon.name.upper()).
+# Base images, when pinned, are followed too and only bump the packaging revision.
 IMAGE_PIN = re.compile(r"ghcr\.io/([\w./-]+):\S+")
+SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+TEXT_SUFFIXES = {".yaml", ".yml", ".md", ".sh", ".conf", ".json", ".template", ""}
+# The changelog records the tags of past releases. Those are history, not pins: reading
+# them makes an app look like it pins two versions, and rewriting them would falsify what
+# an earlier release actually shipped.
+HISTORY_FILES = {"CHANGELOG.md"}
+
+
+def read_release_pin(addon: Path, prefix: str) -> tuple[str, str, str] | None:
+    dockerfile = addon / "Dockerfile"
+    if not dockerfile.is_file():
+        return None
+    text = dockerfile.read_text(encoding="utf-8")
+    ver = re.search(rf"^ARG\s+{re.escape(prefix)}_VERSION=(\S+)\s*$", text, re.MULTILINE)
+    arm = re.search(rf"^ARG\s+{re.escape(prefix)}_SHA256_ARM64=(\S+)\s*$", text, re.MULTILINE)
+    amd = re.search(rf"^ARG\s+{re.escape(prefix)}_SHA256_X86_64=(\S+)\s*$", text, re.MULTILINE)
+    if not (ver and arm and amd):
+        return None
+    return ver.group(1).strip(), arm.group(1).strip(), amd.group(1).strip()
 
 
 def tracked_config(addon: Path) -> dict:
@@ -51,22 +76,25 @@ def tracked_config(addon: Path) -> dict:
     if not dockerfile.is_file():
         return {}
     pinned = IMAGE_PIN.findall(dockerfile.read_text(encoding="utf-8"))
+    base_images = [b for b in BASE_IMAGES if b in pinned]
     images = sorted({i for i in pinned if i not in BASE_IMAGES})
-    if not images:
-        return {}
-    return {
-        "images": images,
-        "release_url": f"https://github.com/eigger/{addon.name}/releases/tag/v{{version}}",
-        "base_images": [b for b in BASE_IMAGES if b in pinned],
-    }
-
-
-SEMVER = re.compile(r"^\d+\.\d+\.\d+$")
-TEXT_SUFFIXES = {".yaml", ".yml", ".md", ".sh", ".conf", ".json", ".template", ""}
-# The changelog records the tags of past releases. Those are history, not pins: reading
-# them makes an app look like it pins two versions, and rewriting them would falsify what
-# an earlier release actually shipped.
-HISTORY_FILES = {"CHANGELOG.md"}
+    if images:
+        return {
+            "images": images,
+            "release_url": f"https://github.com/eigger/{addon.name}/releases/tag/v{{version}}",
+            "base_images": base_images,
+        }
+    prefix = addon.name.upper()
+    if read_release_pin(addon, prefix) is not None:
+        return {
+            "github_release": {
+                "repo": f"eigger/{addon.name}",
+                "prefix": prefix,
+            },
+            "release_url": f"https://github.com/eigger/{addon.name}/releases/tag/v{{version}}",
+            "base_images": base_images,
+        }
+    return {}
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -116,6 +144,84 @@ def latest_common_version(images: list[str]) -> str:
     if not shared:
         raise SystemExit(f"no semver tag published by all of {', '.join(images)}")
     return max(shared, key=version_key)
+
+
+# ----------------------------------------------------------------- github release
+
+
+def _github_get(url: str) -> bytes:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "hassio-apps-pins",
+    }
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read()
+
+
+def github_latest_release(repo: str) -> str:
+    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    data = json.loads(_github_get(url).decode("utf-8"))
+    tag = str(data.get("tag_name") or "").strip()
+    version = tag.removeprefix("v")
+    if not SEMVER.match(version):
+        raise SystemExit(f"{repo}: latest release tag {tag!r} is not semver")
+    return version
+
+
+def github_release_checksums(repo: str, version: str, app_name: str) -> tuple[str, str]:
+    url = f"https://github.com/{repo}/releases/download/v{version}/SHA256SUMS"
+    raw = _github_get(url).decode("utf-8")
+    checksums: dict[str, str] = {}
+    for line in raw.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 2:
+            checksums[parts[1].lstrip("*")] = parts[0].lower()
+    arm_name = f"{app_name}-{version}-linux-arm64.tar.gz"
+    amd_name = f"{app_name}-{version}-linux-x86_64.tar.gz"
+    arm_sha = checksums.get(arm_name, "")
+    amd_sha = checksums.get(amd_name, "")
+    if not SHA256.match(arm_sha):
+        raise SystemExit(f"{repo} v{version}: invalid or missing SHA256 for {arm_name}")
+    if not SHA256.match(amd_sha):
+        raise SystemExit(f"{repo} v{version}: invalid or missing SHA256 for {amd_name}")
+    return arm_sha, amd_sha
+
+
+def repin_release(
+    addon: Path,
+    prefix: str,
+    new_ver: str,
+    sha_arm64: str,
+    sha_x86_64: str,
+) -> None:
+    dockerfile = addon / "Dockerfile"
+    text = dockerfile.read_text(encoding="utf-8")
+    text = re.sub(
+        rf"^(ARG\s+{re.escape(prefix)}_VERSION=)\S+\s*$",
+        rf"\g<1>{new_ver}",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    text = re.sub(
+        rf"^(ARG\s+{re.escape(prefix)}_SHA256_ARM64=)\S+\s*$",
+        rf"\g<1>{sha_arm64}",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    text = re.sub(
+        rf"^(ARG\s+{re.escape(prefix)}_SHA256_X86_64=)\S+\s*$",
+        rf"\g<1>{sha_x86_64}",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    dockerfile.write_text(text, encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- files
@@ -228,16 +334,41 @@ def cmd_check() -> int:
 
         if not tracked:
             continue
-        upstream = {
-            tag
-            for image in tracked["images"]
-            for tagset in pinned_tags(addon, image).values()
-            for tag in tagset
-        }
-        if len(upstream) != 1:
-            problems.append(f"{addon.name}: images disagree on the upstream tag {sorted(upstream)}")
-            continue
-        pin = upstream.pop()
+
+        if "images" in tracked:
+            upstream = {
+                tag
+                for image in tracked["images"]
+                for tagset in pinned_tags(addon, image).values()
+                for tag in tagset
+            }
+            if len(upstream) != 1:
+                problems.append(
+                    f"{addon.name}: images disagree on the upstream tag {sorted(upstream)}"
+                )
+                continue
+            pin = upstream.pop()
+        else:
+            gh = tracked["github_release"]
+            release_pin = read_release_pin(addon, gh["prefix"])
+            if release_pin is None:
+                problems.append(f"{addon.name}: missing GitHub Release pin ARGs")
+                continue
+            pin, sha_arm64, sha_x86_64 = release_pin
+            if not SEMVER.match(pin):
+                problems.append(f"{addon.name}: {gh['prefix']}_VERSION {pin!r} is not semver")
+                continue
+            if not SHA256.match(sha_arm64):
+                problems.append(
+                    f"{addon.name}: {gh['prefix']}_SHA256_ARM64 {sha_arm64!r} is not 64-char hex"
+                )
+                continue
+            if not SHA256.match(sha_x86_64):
+                problems.append(
+                    f"{addon.name}: {gh['prefix']}_SHA256_X86_64 {sha_x86_64!r} is not 64-char hex"
+                )
+                continue
+
         version = addon_version(addon)
         if version != pin and not version.startswith(f"{pin}."):
             problems.append(
@@ -269,26 +400,49 @@ def cmd_bump(name: str) -> int:
         raise SystemExit(f"{addon} does not exist")
     tracked = tracked_config(addon)
     if not tracked:
-        raise SystemExit(f"{name} pins no upstream GHCR image, nothing to track")
+        raise SystemExit(f"{name} pins no upstream image or release, nothing to track")
 
     notes: list[str] = []
     title = ""
+    old_upstream = ""
+    new_upstream = ""
+    upstream_moved = False
 
-    old_upstream = single_pin(addon, tracked["images"])
-    new_upstream = latest_common_version(tracked["images"])
-    upstream_moved = SEMVER.match(old_upstream) and version_key(new_upstream) > version_key(
-        old_upstream
-    )
-    if upstream_moved:
-        for image in tracked["images"]:
-            repin(addon, image, old_upstream, new_upstream)
-        images = "/".join(f"`{i.split('/')[-1]}`" for i in tracked["images"])
-        note = f"Follow upstream to {images} **{new_upstream}**"
-        release = tracked.get("release_url")
-        if release:
-            note += f" ([release notes]({release.format(version=new_upstream)}))"
-        notes.append(note)
-        title = f"chore({name}): follow upstream to {new_upstream}"
+    if "images" in tracked:
+        old_upstream = single_pin(addon, tracked["images"])
+        new_upstream = latest_common_version(tracked["images"])
+        upstream_moved = bool(
+            SEMVER.match(old_upstream) and version_key(new_upstream) > version_key(old_upstream)
+        )
+        if upstream_moved:
+            for image in tracked["images"]:
+                repin(addon, image, old_upstream, new_upstream)
+            images = "/".join(f"`{i.split('/')[-1]}`" for i in tracked["images"])
+            note = f"Follow upstream to {images} **{new_upstream}**"
+            release = tracked.get("release_url")
+            if release:
+                note += f" ([release notes]({release.format(version=new_upstream)}))"
+            notes.append(note)
+            title = f"chore({name}): follow upstream to {new_upstream}"
+    else:
+        gh = tracked["github_release"]
+        release_pin = read_release_pin(addon, gh["prefix"])
+        if release_pin is None:
+            raise SystemExit(f"{name}: missing GitHub Release pin ARGs")
+        old_upstream, _old_arm64, _old_x86_64 = release_pin
+        new_upstream = github_latest_release(gh["repo"])
+        upstream_moved = bool(
+            SEMVER.match(old_upstream) and version_key(new_upstream) > version_key(old_upstream)
+        )
+        if upstream_moved:
+            arm_sha, amd_sha = github_release_checksums(gh["repo"], new_upstream, name)
+            repin_release(addon, gh["prefix"], new_upstream, arm_sha, amd_sha)
+            note = f"Follow upstream to `{name}` **{new_upstream}**"
+            release = tracked.get("release_url")
+            if release:
+                note += f" ([release notes]({release.format(version=new_upstream)}))"
+            notes.append(note)
+            title = f"chore({name}): follow upstream to {new_upstream}"
 
     for base_image in tracked.get("base_images", []):
         old_base = single_pin(addon, [base_image])
