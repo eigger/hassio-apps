@@ -1,0 +1,439 @@
+#!/usr/bin/env python3
+"""Minimal Home Assistant Ingress panel for Bluadio status and pairing."""
+
+from __future__ import annotations
+
+import json
+import socket
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+BIND_HOST = "0.0.0.0"
+BIND_PORT = 8788
+CONTROL_SOCKET = Path("/data/bluadio/control.sock")
+ALLOWED_CLIENTS = frozenset({"172.30.32.2", "::ffff:172.30.32.2", "127.0.0.1", "::1"})
+REQUIRED_HEADER = "X-Requested-With"
+REQUIRED_HEADER_VALUE = "bluadio-ingress"
+MAX_REPLY_BYTES = 1024 * 1024
+
+HTML_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bluadio</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --text: #1c1f23;
+    --muted: #5c6672;
+    --border: #dfe3e8;
+    --accent: #03a9f4;
+    --accent-text: #ffffff;
+    --ok: #1b873f;
+    --bad: #c9372c;
+    --warn-bg: #fff6e5;
+    --warn-border: #f0c36d;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111315;
+      --card: #1b1f24;
+      --text: #eef1f4;
+      --muted: #9aa4b2;
+      --border: #2e343c;
+      --warn-bg: #2b2416;
+      --warn-border: #6e5420;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; display: grid; gap: 16px; }
+  h1 { margin: 0; font-size: 22px; }
+  h2 { margin: 0 0 12px; font-size: 15px; }
+  p { margin: 0; color: var(--muted); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .notice {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .kv { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+  .kv .label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .kv .value { font-weight: 600; margin-top: 2px; }
+  .ok { color: var(--ok); }
+  .bad { color: var(--bad); }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    background: var(--card);
+    color: var(--text);
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.danger { color: var(--bad); border-color: var(--bad); }
+  button:disabled { opacity: .6; cursor: not-allowed; }
+  pre, code {
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .enroll-box {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    display: grid;
+    gap: 8px;
+  }
+  .enroll-row { display: grid; gap: 2px; }
+  .enroll-row .label { font-size: 12px; color: var(--muted); }
+  .enroll-row code { word-break: break-all; }
+  .code-big { font-size: 20px; font-weight: 700; letter-spacing: .06em; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .hidden { display: none; }
+  #error { color: var(--bad); font-weight: 500; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Bluadio</h1>
+    <p>Pair the Home Assistant Bluadio integration with this host's Bluetooth audio service.</p>
+  </header>
+
+  <div class="card notice">
+    <strong>Experimental:</strong> On Home Assistant OS, PipeWire/WirePlumber shares the host's
+    BlueZ daemon with <code>hassio_audio</code> (PulseAudio) and Home Assistant's Bluetooth
+    integration. Bluetooth pairings are stored on the host outside <code>/data</code>.
+  </div>
+
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h2 style="margin:0;">Status</h2>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+    <div class="grid" id="summary"></div>
+    <div id="adapters-wrap" style="margin-top:14px;"></div>
+    <div id="error" class="hidden"></div>
+  </section>
+
+  <section class="card">
+    <h2>Home Assistant Pairing</h2>
+    <p style="margin-bottom:12px;">
+      Generate a one-time code, then add the <strong>Bluadio</strong> integration in
+      <strong>Settings &rarr; Devices &amp; services</strong>. Verify the HTTPS address and
+      SHA-256 fingerprint before submitting the code.
+    </p>
+    <div class="actions">
+      <button id="enroll" class="primary" type="button">Generate pairing code</button>
+      <button id="revoke" class="danger" type="button">Revoke access</button>
+    </div>
+    <div id="enroll-result" class="enroll-box hidden"></div>
+    <div id="action-message" style="margin-top:10px;color:var(--muted);"></div>
+  </section>
+</main>
+<script>
+(function () {
+  const HDR = {"X-Requested-With": "bluadio-ingress"};
+  const summaryEl = document.getElementById("summary");
+  const adaptersEl = document.getElementById("adapters-wrap");
+  const errorEl = document.getElementById("error");
+  const enrollEl = document.getElementById("enroll-result");
+  const msgEl = document.getElementById("action-message");
+  const refreshBtn = document.getElementById("refresh");
+  const enrollBtn = document.getElementById("enroll");
+  const revokeBtn = document.getElementById("revoke");
+
+  function setText(el, text) {
+    el.textContent = text;
+  }
+
+  function showError(text) {
+    if (!text) {
+      errorEl.classList.add("hidden");
+      errorEl.textContent = "";
+      return;
+    }
+    errorEl.textContent = text;
+    errorEl.classList.remove("hidden");
+  }
+
+  function addKv(label, value, cls) {
+    const box = document.createElement("div");
+    box.className = "kv";
+    const l = document.createElement("div");
+    l.className = "label";
+    l.textContent = label;
+    const v = document.createElement("div");
+    v.className = "value" + (cls ? " " + cls : "");
+    v.textContent = value;
+    box.append(l, v);
+    summaryEl.append(box);
+  }
+
+  function renderStatus(data) {
+    summaryEl.replaceChildren();
+    addKv("Version", data.version || "unknown");
+    addKv("Registered", data.registered ? "Yes" : "No", data.registered ? "ok" : "");
+    addKv("SQLite", data.sqlite ? "OK" : "Error", data.sqlite ? "ok" : "bad");
+    addKv("TLS", data.tls ? "OK" : "Error", data.tls ? "ok" : "bad");
+    addKv("Bluetooth backend", data.bluetooth_backend ? "Ready" : "Unavailable", data.bluetooth_backend ? "ok" : "bad");
+    addKv("Audio backend", data.audio_backend ? "Ready" : "Unavailable", data.audio_backend ? "ok" : "bad");
+
+    adaptersEl.replaceChildren();
+    const adapters = Array.isArray(data.adapters) ? data.adapters : [];
+    const heading = document.createElement("h2");
+    heading.textContent = "Adapters (" + adapters.length + ")";
+    adaptersEl.append(heading);
+    if (adapters.length === 0) {
+      const p = document.createElement("p");
+      p.textContent = "No adapters reported yet.";
+      adaptersEl.append(p);
+      return;
+    }
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    ["Transport", "Available", "Error"].forEach((name) => {
+      const th = document.createElement("th");
+      th.textContent = name;
+      hr.append(th);
+    });
+    thead.append(hr);
+    const tbody = document.createElement("tbody");
+    adapters.forEach((a) => {
+      const tr = document.createElement("tr");
+      const t1 = document.createElement("td");
+      t1.textContent = String(a.transport || "unknown");
+      const t2 = document.createElement("td");
+      t2.textContent = a.available ? "Yes" : "No";
+      t2.className = a.available ? "ok" : "bad";
+      const t3 = document.createElement("td");
+      t3.textContent = a.error_code ? String(a.error_code) : "-";
+      tr.append(t1, t2, t3);
+      tbody.append(tr);
+    });
+    table.append(thead, tbody);
+    adaptersEl.append(table);
+  }
+
+  function addEnrollRow(label, value, isBig) {
+    const row = document.createElement("div");
+    row.className = "enroll-row";
+    const l = document.createElement("div");
+    l.className = "label";
+    l.textContent = label;
+    const c = document.createElement("code");
+    if (isBig) c.className = "code-big";
+    c.textContent = value;
+    row.append(l, c);
+    enrollEl.append(row);
+  }
+
+  async function loadStatus() {
+    showError("");
+    try {
+      const resp = await fetch("./api/doctor", {cache: "no-store"});
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+      renderStatus(data);
+    } catch (err) {
+      showError("Could not reach Bluadio service: " + err.message);
+    }
+  }
+
+  async function generateCode() {
+    enrollBtn.disabled = true;
+    showError("");
+    setText(msgEl, "");
+    try {
+      const resp = await fetch("./api/enroll", {method: "POST", headers: HDR, cache: "no-store"});
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+      enrollEl.replaceChildren();
+      addEnrollRow("One-time code (valid for " + Math.round((data.expires_in_s || 600) / 60) + " min)", data.code || "", true);
+      addEnrollRow("SHA-256 fingerprint", data.fingerprint || "", false);
+      const addrs = Array.isArray(data.addresses) ? data.addresses : [];
+      addEnrollRow("HTTPS address", addrs.join("\\n") || "unavailable", false);
+      enrollEl.classList.remove("hidden");
+      setText(msgEl, "This code is not written to app logs. Generating a new code replaces the previous one.");
+    } catch (err) {
+      showError("Failed to generate pairing code: " + err.message);
+    } finally {
+      enrollBtn.disabled = false;
+    }
+  }
+
+  async function revokeAccess() {
+    if (!confirm("Revoke Home Assistant access and invalidate any active pairing code?")) {
+      return;
+    }
+    revokeBtn.disabled = true;
+    showError("");
+    try {
+      const resp = await fetch("./api/revoke", {method: "POST", headers: HDR, cache: "no-store"});
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+      enrollEl.classList.add("hidden");
+      enrollEl.replaceChildren();
+      setText(msgEl, "Access revoked. Generate a new pairing code to enroll again.");
+      await loadStatus();
+    } catch (err) {
+      showError("Failed to revoke access: " + err.message);
+    } finally {
+      revokeBtn.disabled = false;
+    }
+  }
+
+  refreshBtn.addEventListener("click", loadStatus);
+  enrollBtn.addEventListener("click", generateCode);
+  revokeBtn.addEventListener("click", revokeAccess);
+  loadStatus();
+})();
+</script>
+</body>
+</html>
+"""
+
+
+def query_control_socket(action: str) -> dict:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(8.0)
+        sock.connect(str(CONTROL_SOCKET))
+        sock.sendall((action + "\n").encode("ascii"))
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_REPLY_BYTES:
+                raise RuntimeError("control socket response too large")
+            if b"\n" in chunk:
+                chunks.append(chunk.split(b"\n", 1)[0])
+                break
+            chunks.append(chunk)
+    raw = b"".join(chunks)
+    if not raw:
+        raise RuntimeError("empty response from control socket")
+    return json.loads(raw.decode("utf-8"))
+
+
+class IngressHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Never log request contents, pairing codes, or fingerprints.
+        status = args[1] if len(args) > 1 else "-"
+        sys.stderr.write(f"[ingress] {self.command} {self.path} -> {status}\n")
+        sys.stderr.flush()
+
+    def _allowed(self) -> bool:
+        return self.client_address[0] in ALLOWED_CLIENTS
+
+    def _send_bytes(self, code: int, content_type: str, body: bytes) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_json(self, code: int, payload: dict) -> None:
+        self._send_bytes(
+            code,
+            "application/json; charset=utf-8",
+            json.dumps(payload).encode("utf-8"),
+        )
+
+    def _handle_control(self, action: str) -> None:
+        try:
+            payload = query_control_socket(action)
+        except (FileNotFoundError, ConnectionRefusedError):
+            self._send_json(503, {"error": "Bluadio service is not ready yet"})
+            return
+        except (OSError, ValueError, RuntimeError):
+            self._send_json(502, {"error": "Failed to query Bluadio service"})
+            return
+        self._send_json(200, payload)
+
+    def do_GET(self) -> None:
+        if not self._allowed():
+            self._send_json(403, {"error": "forbidden"})
+            return
+        path = self.path.split("?", 1)[0]
+        if path in ("/", "/index.html"):
+            self._send_bytes(200, "text/html; charset=utf-8", HTML_PAGE.encode("utf-8"))
+            return
+        if path == "/api/doctor":
+            self._handle_control("doctor")
+            return
+        self._send_json(404, {"error": "not_found"})
+
+    def do_POST(self) -> None:
+        if not self._allowed():
+            self._send_json(403, {"error": "forbidden"})
+            return
+        if self.headers.get(REQUIRED_HEADER) != REQUIRED_HEADER_VALUE:
+            self._send_json(403, {"error": "missing required header"})
+            return
+        path = self.path.split("?", 1)[0]
+        if path == "/api/enroll":
+            self._handle_control("enroll")
+            return
+        if path == "/api/revoke":
+            self._handle_control("revoke")
+            return
+        self._send_json(404, {"error": "not_found"})
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def main() -> int:
+    server = ReusableThreadingHTTPServer((BIND_HOST, BIND_PORT), IngressHandler)
+    print(f"[ingress] listening on {BIND_HOST}:{BIND_PORT}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

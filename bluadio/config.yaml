@@ -1,0 +1,16 @@
+---
+name: Bluadio
+version: "0.16.0"
+slug: bluadio
+description: Play Home Assistant media on Bluetooth speakers through the host's adapter (experimental)
+url: https://github.com/eigger/hassio-apps/tree/master/bluadio
+arch:
+  - aarch64
+  - amd64
+init: false
+host_dbus: true
+host_network: true
+ingress: true
+ingress_port: 8788
+panel_icon: mdi:speaker-bluetooth
+panel_title: Bluadio

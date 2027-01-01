@@ -29,10 +29,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# The add-on base image. It pins libcrypto3/libssl3 to an exact version, so letting
-# it fall behind the Alpine index breaks `apk add` for any package that needs the
-# newer libraries — which is how the garage build broke at 1.3.6.
-BASE_IMAGE = "hassio-addons/base"
+# The add-on base images. The Alpine base pins libcrypto3/libssl3 to an exact version,
+# so letting it fall behind the Alpine index breaks `apk add` for any package that needs
+# the newer libraries — which is how the garage build broke at 1.3.6.
+BASE_IMAGES = ("hassio-addons/base", "hassio-addons/debian-base")
 
 # Apps are discovered, not listed: every top-level folder with a config.yaml is an
 # app (folders starting with "." are disabled). Adding or removing an app is just
@@ -51,13 +51,13 @@ def tracked_config(addon: Path) -> dict:
     if not dockerfile.is_file():
         return {}
     pinned = IMAGE_PIN.findall(dockerfile.read_text(encoding="utf-8"))
-    images = sorted({i for i in pinned if i != BASE_IMAGE})
+    images = sorted({i for i in pinned if i not in BASE_IMAGES})
     if not images:
         return {}
     return {
         "images": images,
         "release_url": f"https://github.com/eigger/{addon.name}/releases/tag/v{{version}}",
-        "track_base": BASE_IMAGE in pinned,
+        "base_images": [b for b in BASE_IMAGES if b in pinned],
     }
 
 
@@ -216,7 +216,7 @@ def cmd_check() -> int:
     problems: list[str] = []
     for addon in addon_dirs():
         tracked = tracked_config(addon)
-        for image in list(tracked.get("images", [])) + [BASE_IMAGE]:
+        for image in list(tracked.get("images", [])) + list(BASE_IMAGES):
             per_file = pinned_tags(addon, image)
             tags = {tag for tagset in per_file.values() for tag in tagset}
             if len(tags) > 1:
@@ -290,13 +290,11 @@ def cmd_bump(name: str) -> int:
         notes.append(note)
         title = f"chore({name}): follow upstream to {new_upstream}"
 
-    base_moved = False
-    if tracked.get("track_base"):
-        old_base = single_pin(addon, [BASE_IMAGE])
-        new_base = latest_version(BASE_IMAGE)
-        base_moved = version_key(new_base) > version_key(old_base)
-        if base_moved:
-            repin(addon, BASE_IMAGE, old_base, new_base)
+    for base_image in tracked.get("base_images", []):
+        old_base = single_pin(addon, [base_image])
+        new_base = latest_version(base_image)
+        if version_key(new_base) > version_key(old_base):
+            repin(addon, base_image, old_base, new_base)
             notes.append(f"Base image `{old_base}` → **`{new_base}`**")
             if not title:
                 title = f"chore({name}): update the base image to {new_base}"

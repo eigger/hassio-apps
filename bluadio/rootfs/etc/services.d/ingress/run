@@ -1,0 +1,5 @@
+#!/command/with-contenv bashio
+set -euo pipefail
+
+bashio::log.info "Starting Bluadio Ingress UI"
+exec python3 /usr/local/bin/bluadio-ingress
