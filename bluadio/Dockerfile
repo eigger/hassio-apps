@@ -12,6 +12,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
+    alsa-ucm-conf \
     ca-certificates \
     libspa-0.2-bluetooth \
     mpv \

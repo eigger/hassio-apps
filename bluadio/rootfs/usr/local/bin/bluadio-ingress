@@ -133,6 +133,8 @@ HTML_PAGE = """<!doctype html>
     <strong>Experimental:</strong> On Home Assistant OS, PipeWire/WirePlumber shares the host's
     BlueZ daemon with <code>hassio_audio</code> (PulseAudio) and Home Assistant's Bluetooth
     integration. Bluetooth pairings are stored on the host outside <code>/data</code>.
+    Turn off <strong>Protection mode</strong> in the app Info tab to allow Bluetooth HID
+    (<code>/dev/input</code>) and wired ALSA audio (<code>/dev/snd</code>).
   </div>
 
   <section class="card">
@@ -201,7 +203,11 @@ HTML_PAGE = """<!doctype html>
 
   function renderStatus(data) {
     summaryEl.replaceChildren();
+    const port = Array.isArray(data.address) && data.address[0] && data.address[0][1]
+      ? String(data.address[0][1])
+      : "unknown";
     addKv("Version", data.version || "unknown");
+    addKv("HTTPS port", port);
     addKv("Registered", data.registered ? "Yes" : "No", data.registered ? "ok" : "");
     addKv("SQLite", data.sqlite ? "OK" : "Error", data.sqlite ? "ok" : "bad");
     addKv("TLS", data.tls ? "OK" : "Error", data.tls ? "ok" : "bad");
