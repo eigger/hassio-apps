@@ -1,0 +1,21 @@
+#!/command/with-contenv bashio
+set -euo pipefail
+
+export XDG_RUNTIME_DIR=/run/bluadio
+export PIPEWIRE_RUNTIME_DIR=/run/bluadio
+
+bashio::log.info "Waiting for PipeWire"
+for _ in $(seq 1 60); do
+  if pw-cli info 0 >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+
+if ! pw-cli info 0 >/dev/null 2>&1; then
+  bashio::log.fatal "PipeWire did not become ready"
+  exit 1
+fi
+
+bashio::log.info "Starting Bluadio service"
+exec /usr/local/bin/bluadio serve --data-dir /data/bluadio --host 0.0.0.0 --port 8787

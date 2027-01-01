@@ -10,6 +10,7 @@ Home Assistant [App](https://www.home-assistant.io/apps/) repository (formerly a
 | [Stash](stash/) | Self-hosted home inventory & barcode manager (same all-in-one packaging), via Ingress or host port — `amd64` only |
 | [Drop](drop/) | Self-hosted file sharing between phone and PC (same all-in-one packaging), via Ingress or host port — `amd64` only |
 | [Kibble](kibble/) | Self-hosted pet care journal (same all-in-one packaging), via Ingress or host port — `amd64` only |
+| [Bluadio](bluadio/) | Play Home Assistant media on Bluetooth speakers via the host's adapter (experimental, packages official `eigger/bluadio` release binary) — `aarch64` & `amd64` |
 
 ## Install
 
@@ -23,3 +24,4 @@ Home Assistant [App](https://www.home-assistant.io/apps/) repository (formerly a
 - [eigger/garage](https://github.com/eigger/garage)
 - [eigger/drop](https://github.com/eigger/drop)
 - [eigger/kibble](https://github.com/eigger/kibble)
+- [eigger/bluadio](https://github.com/eigger/bluadio)

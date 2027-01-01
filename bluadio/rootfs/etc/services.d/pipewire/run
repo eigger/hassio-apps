@@ -1,0 +1,11 @@
+#!/command/with-contenv bashio
+set -euo pipefail
+
+export XDG_RUNTIME_DIR=/run/bluadio
+export PIPEWIRE_RUNTIME_DIR=/run/bluadio
+
+mkdir -p /run/bluadio
+chmod 0700 /run/bluadio
+
+bashio::log.info "Starting PipeWire"
+exec pipewire
