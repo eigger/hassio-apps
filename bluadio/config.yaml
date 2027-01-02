@@ -1,6 +1,6 @@
 ---
 name: Bluadio
-version: "0.16.1"
+version: "0.18.0"
 slug: bluadio
 description: Play Home Assistant media on Bluetooth speakers, headsets, or wired outputs through this host
 url: https://github.com/eigger/hassio-apps/tree/master/bluadio
