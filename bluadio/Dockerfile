@@ -1,10 +1,10 @@
-ARG BUILD_FROM=ghcr.io/hassio-addons/debian-base:9.6.0
+ARG BUILD_FROM=ghcr.io/hassio-addons/debian-base:9.7.0
 FROM ghcr.io/astral-sh/uv:0.12.5 AS uv
 # hadolint ignore=DL3006
 FROM ${BUILD_FROM} AS builder
 COPY --from=uv /uv /usr/local/bin/uv
-ARG BLUADIO_VERSION=0.16.0
-ARG BLUADIO_SOURCE_SHA256=193600d4fe067e5941fa96965355374791bdc53213b27cdefc748ab2ef1ba6a9
+ARG BLUADIO_VERSION=0.16.1
+ARG BLUADIO_SOURCE_SHA256=237ff42f87fe93aedb4340d6392bae128172627b6d0d2658707cd58bf46f26ca
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /build
 RUN apt-get update \

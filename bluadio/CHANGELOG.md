@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.1
+
+- Follow upstream to `bluadio` **0.16.1**
+- Base image `9.6.0` → **`9.7.0`**
+
 ## 0.16.0.2
 
 - Use HAOS A2DP outputs by default to avoid competing Bluetooth audio servers. Playback stops if the selected output disappears.
