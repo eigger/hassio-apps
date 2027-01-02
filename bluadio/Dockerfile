@@ -3,15 +3,15 @@ FROM ghcr.io/astral-sh/uv:0.12.5 AS uv
 # hadolint ignore=DL3006
 FROM ${BUILD_FROM} AS builder
 COPY --from=uv /uv /usr/local/bin/uv
-ARG BLUADIO_COMMIT=46d9e74001f9bc6ce91c3c8f9d0f73b6ab87679b
-ARG BLUADIO_SHA256=24b5728cd33e20bfe6956d5e5c77b0404a14d2a9ad3df35b01aed470d18d211d
+ARG BLUADIO_VERSION=0.16.0
+ARG BLUADIO_SOURCE_SHA256=193600d4fe067e5941fa96965355374791bdc53213b27cdefc748ab2ef1ba6a9
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /build
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 patch \
   && rm -rf /var/lib/apt/lists/* \
-  && curl -fsSL "https://codeload.github.com/eigger/bluadio/tar.gz/${BLUADIO_COMMIT}" -o /tmp/source.tar.gz \
-  && printf '%s  /tmp/source.tar.gz\n' "${BLUADIO_SHA256}" | sha256sum -c - \
+  && curl -fsSL "https://codeload.github.com/eigger/bluadio/tar.gz/refs/tags/v${BLUADIO_VERSION}" -o /tmp/source.tar.gz \
+  && printf '%s  /tmp/source.tar.gz\n' "${BLUADIO_SOURCE_SHA256}" | sha256sum -c - \
   && tar -xzf /tmp/source.tar.gz --strip-components=1
 COPY bridge/haos_audio.py src/bluadio/
 COPY bridge/player.patch tests/test_host_audio.py /tmp/

@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Keep the container images and release binaries an app pins in sync with upstream.
 
-Each app in this repo is packaging only: the Dockerfile copies prebuilt upstream
-images or downloads signed/checksummed GitHub Release archives rather than building
-from source, so "updating the app" means bumping a tag/version (and checksums)
+Apps use upstream images, release binaries or checksummed source archives, so "updating the app" means bumping a tag/version (and checksums)
 wherever it is written down — `<addon>/Dockerfile`, the README/DOCS — plus the
 add-on version in `<addon>/config.yaml`.
 
@@ -21,6 +19,7 @@ No third-party dependencies: it runs on a stock `ubuntu-latest` python3.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -40,6 +39,7 @@ BASE_IMAGES = ("hassio-addons/base", "hassio-addons/debian-base")
 # adding or removing its folder — no list to update here or in the workflows.
 #
 # A tracked app is either:
+# 0. Bluadio pins the upstream source version and archive digest for its app patch.
 # 1. One whose Dockerfile pins GHCR images other than the add-on base image. Those
 #    `images` must all publish the same tag and drive the add-on version.
 # 2. One whose Dockerfile pins a GitHub Release binary using:
@@ -75,8 +75,18 @@ def tracked_config(addon: Path) -> dict:
     dockerfile = addon / "Dockerfile"
     if not dockerfile.is_file():
         return {}
-    pinned = IMAGE_PIN.findall(dockerfile.read_text(encoding="utf-8"))
+    text = dockerfile.read_text(encoding="utf-8")
+    pinned = IMAGE_PIN.findall(text)
     base_images = [b for b in BASE_IMAGES if b in pinned]
+    # The uv build stage has its own version, independent of the app.
+    prefix = addon.name.upper()
+    if addon.name == "bluadio":
+        args = dict(re.findall(r"^ARG (\w+)=(\S+)$", text, re.MULTILINE))
+        return {
+            "source": args.get(f"{prefix}_VERSION", ""),
+            "checksum": args.get(f"{prefix}_SOURCE_SHA256", ""),
+            "base_images": base_images,
+        }
     images = sorted({i for i in pinned if i not in BASE_IMAGES})
     if images:
         return {
@@ -84,7 +94,6 @@ def tracked_config(addon: Path) -> dict:
             "release_url": f"https://github.com/eigger/{addon.name}/releases/tag/v{{version}}",
             "base_images": base_images,
         }
-    prefix = addon.name.upper()
     if read_release_pin(addon, prefix) is not None:
         return {
             "github_release": {
@@ -348,6 +357,11 @@ def cmd_check() -> int:
                 )
                 continue
             pin = upstream.pop()
+        elif "source" in tracked:
+            pin = tracked["source"]
+            if not SEMVER.fullmatch(pin) or not SHA256.fullmatch(tracked["checksum"]):
+                problems.append(f"{addon.name}: invalid source version or SHA256")
+                continue
         else:
             gh = tracked["github_release"]
             release_pin = read_release_pin(addon, gh["prefix"])
@@ -423,6 +437,26 @@ def cmd_bump(name: str) -> int:
             if release:
                 note += f" ([release notes]({release.format(version=new_upstream)}))"
             notes.append(note)
+            title = f"chore({name}): follow upstream to {new_upstream}"
+    elif "source" in tracked:
+        old_upstream = tracked["source"]
+        repo = f"eigger/{name}"
+        new_upstream = github_latest_release(repo)
+        upstream_moved = version_key(new_upstream) > version_key(old_upstream)
+        if upstream_moved:
+            url = f"https://codeload.github.com/{repo}/tar.gz/refs/tags/v{new_upstream}"
+            with urllib.request.urlopen(url, timeout=60) as response:
+                checksum = hashlib.file_digest(response, "sha256").hexdigest()
+            dockerfile = addon / "Dockerfile"
+            text = dockerfile.read_text(encoding="utf-8")
+            prefix = name.upper()
+            for key, old, new in (
+                ("VERSION", old_upstream, new_upstream),
+                ("SOURCE_SHA256", tracked["checksum"], checksum),
+            ):
+                text = text.replace(f"ARG {prefix}_{key}={old}", f"ARG {prefix}_{key}={new}")
+            dockerfile.write_text(text, encoding="utf-8")
+            notes.append(f"Follow upstream to `{name}` **{new_upstream}**")
             title = f"chore({name}): follow upstream to {new_upstream}"
     else:
         gh = tracked["github_release"]
