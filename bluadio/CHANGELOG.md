@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.0
+
+- Follow upstream to `bluadio` **0.18.0**
+
 ## 0.16.1
 
 - Follow upstream to `bluadio` **0.16.1**
