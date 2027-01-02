@@ -10,4 +10,7 @@ configuration:
     description: Allow PipeWire/WirePlumber to expose host ALSA outputs (USB DAC, AUX, HDMI). Requires Protection mode off.
   enable_headset_mic:
     name: Enable headset microphone roles (HFP/HSP)
-    description: Register HFP/HSP roles in WirePlumber for headset microphones. Disable if A2DP-only output or host audio conflicts occur.
+    description: Direct mode only. Register HFP/HSP roles in WirePlumber for headset microphones. Disable if A2DP-only output or host audio conflicts occur.
+  use_host_audio:
+    name: Use HAOS Bluetooth audio
+    description: Play through HAOS A2DP. Disable and restart for direct Bluetooth microphone and codec controls.

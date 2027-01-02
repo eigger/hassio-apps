@@ -1,8 +1,8 @@
 # Bluadio (Home Assistant App)
 
-Packages the official [eigger/bluadio](https://github.com/eigger/bluadio) Linux release binary together with PipeWire, WirePlumber, and MPV to play Home Assistant media on Bluetooth speakers, headsets, or wired outputs through this host.
+Packages [Bluadio](https://github.com/eigger/bluadio) with an app-specific playback bridge together with PipeWire, WirePlumber, and MPV to play Home Assistant media on Bluetooth speakers, headsets, or wired outputs through this host.
 
-> **Experimental (`stage: experimental`):** On Home Assistant OS, PipeWire/WirePlumber shares the host's BlueZ daemon with `hassio_audio` (PulseAudio) and Home Assistant's built-in Bluetooth integration. A2DP coexistence and playback must be verified on real hardware before relying on it.
+> **Experimental (`stage: experimental`):** On Home Assistant OS, the app uses the A2DP output provided by the host audio server by default. Test playback on your hardware.
 
 ## Install
 
@@ -15,6 +15,7 @@ Packages the official [eigger/bluadio](https://github.com/eigger/bluadio) Linux 
 
 ## Options
 
+- `use_host_audio` (default `true`): Route Bluetooth playback through HAOS. Turn off and restart to restore direct WirePlumber Bluetooth, including microphone and codec controls.
 - `port` (default `8787`): TCP port for the HTTPS API
 - `log_level` (default `info`): App, PipeWire, and WirePlumber log verbosity
 - `enable_wired_audio` (default `true`): Enable ALSA wired outputs (`USB DAC`, `AUX`, `HDMI`)
@@ -22,12 +23,12 @@ Packages the official [eigger/bluadio](https://github.com/eigger/bluadio) Linux 
 
 ## Architecture
 
-Supports both `aarch64` and `amd64`, using the official release archives verified by SHA-256 checksum during image build.
+Supports both `aarch64` and `amd64`, building from a SHA-256 verified source archive with locked runtime dependencies. The playback patch applies only inside the app image.
 
 ## Packaging notes
 
 - Base image: `ghcr.io/hassio-addons/debian-base` (Debian 13 / Trixie, glibc 2.41)
-- Uses `host_dbus: true` (connects to host BlueZ; does not run a second `bluetoothd`), `host_network: true`, `udev: true`, and `full_access: true` (does **not** set `audio: true`)
+- Uses `host_dbus: true` (connects to host BlueZ; does not run a second `bluetoothd`), `host_network: true`, `udev: true`, `full_access: true`, and `audio: true`
 - Installs `alsa-ucm-conf` alongside PipeWire, WirePlumber, `libspa-0.2-bluetooth`, and MPV
 - Runs an internal PipeWire + WirePlumber session with `monitor.bluez.seat-monitoring` disabled
 - Self-update is automatically disabled because data lives under `/data/bluadio`; updates are managed by Supervisor

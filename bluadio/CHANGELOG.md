@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.0.2
+
+- Use HAOS A2DP outputs by default to avoid competing Bluetooth audio servers. Playback stops if the selected output disappears.
+- Disable `use_host_audio` and restart to restore direct Bluetooth audio, headset microphones and manual codec selection.
+
 ## 0.16.0.1
 
 - Marked app as `stage: experimental` so Home Assistant shows the experimental badge

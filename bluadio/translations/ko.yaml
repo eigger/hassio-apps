@@ -10,4 +10,7 @@ configuration:
     description: PipeWire/WirePlumber가 호스트 ALSA 출력(USB DAC, AUX, HDMI)을 노출하도록 허용합니다. 보호 모드 해제가 필요합니다.
   enable_headset_mic:
     name: 헤드셋 마이크 역할(HFP/HSP) 사용
-    description: 헤드셋 마이크용 HFP/HSP 역할을 WirePlumber에 등록합니다. A2DP 전용으로 쓰거나 호스트 오디오와 충돌하면 끄세요.
+    description: 직접 연결 모드에서만 적용됩니다. 헤드셋 마이크용 HFP/HSP 역할을 WirePlumber에 등록합니다. A2DP 전용으로 쓰거나 호스트 오디오와 충돌하면 끄세요.
+  use_host_audio:
+    name: HAOS 블루투스 오디오 사용
+    description: HAOS의 A2DP 출력으로 재생합니다. 헤드셋 마이크와 수동 코덱 선택은 이 옵션을 끄고 앱을 다시 시작하세요.
