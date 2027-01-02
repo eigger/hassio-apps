@@ -1,0 +1,14 @@
+--- a/src/bluadio/player.py
++++ b/src/bluadio/player.py
+@@ -614,7 +614,10 @@
+     async def run(self) -> None:
+         code = None
+         try:
+-            await self.play()
++            from .haos_audio import playback_output
++
++            async with playback_output(self):
++                await self.play()
+         except Fault as exc:
+             code = exc.code
+         except TimeoutError:

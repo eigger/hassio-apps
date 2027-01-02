@@ -1,11 +1,27 @@
 ARG BUILD_FROM=ghcr.io/hassio-addons/debian-base:9.6.0
+FROM ghcr.io/astral-sh/uv:0.12.5 AS uv
+# hadolint ignore=DL3006
+FROM ${BUILD_FROM} AS builder
+COPY --from=uv /uv /usr/local/bin/uv
+ARG BLUADIO_VERSION=0.16.0
+ARG BLUADIO_SOURCE_SHA256=193600d4fe067e5941fa96965355374791bdc53213b27cdefc748ab2ef1ba6a9
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+WORKDIR /build
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 patch \
+  && rm -rf /var/lib/apt/lists/* \
+  && curl -fsSL "https://codeload.github.com/eigger/bluadio/tar.gz/refs/tags/v${BLUADIO_VERSION}" -o /tmp/source.tar.gz \
+  && printf '%s  /tmp/source.tar.gz\n' "${BLUADIO_SOURCE_SHA256}" | sha256sum -c - \
+  && tar -xzf /tmp/source.tar.gz --strip-components=1
+COPY bridge/haos_audio.py src/bluadio/
+COPY bridge/player.patch tests/test_host_audio.py /tmp/
+RUN patch -p1 < /tmp/player.patch \
+  && UV_PROJECT_ENVIRONMENT=/opt/bluadio uv sync --python /usr/bin/python3 --no-python-downloads --frozen --no-dev --no-editable \
+  && /opt/bluadio/bin/python /tmp/test_host_audio.py \
+  && /opt/bluadio/bin/bluadio --help >/dev/null
+
 # hadolint ignore=DL3006
 FROM ${BUILD_FROM}
-
-ARG BLUADIO_VERSION=0.16.0
-ARG BLUADIO_SHA256_ARM64=414c99245de8fc832f7781856d442ed82ccff4e3c308a0631a0e878c9b28a2f0
-ARG BLUADIO_SHA256_X86_64=e3652ae8d35216592cf133168f6795dbba34f062e7d56e28c56c6ea019f40f8e
-
 ENV XDG_RUNTIME_DIR=/run/bluadio
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -19,33 +35,14 @@ RUN apt-get update \
     openssl \
     pipewire \
     pipewire-bin \
+    pulseaudio-utils \
     python3 \
     wireplumber \
   && rm -rf /var/lib/apt/lists/*
 
-RUN case "$(uname -m)" in \
-    aarch64) \
-      BLUADIO_ARCH="arm64"; \
-      BLUADIO_SHA256="${BLUADIO_SHA256_ARM64}"; \
-      ;; \
-    x86_64) \
-      BLUADIO_ARCH="x86_64"; \
-      BLUADIO_SHA256="${BLUADIO_SHA256_X86_64}"; \
-      ;; \
-    *) \
-      echo "Unsupported architecture: $(uname -m)" >&2; \
-      exit 1; \
-      ;; \
-  esac \
-  && mkdir -p /tmp/bluadio /usr/share/doc/bluadio \
-  && curl -fsSL \
-    "https://github.com/eigger/bluadio/releases/download/v${BLUADIO_VERSION}/bluadio-${BLUADIO_VERSION}-linux-${BLUADIO_ARCH}.tar.gz" \
-    -o /tmp/bluadio.tar.gz \
-  && printf '%s  /tmp/bluadio.tar.gz\n' "${BLUADIO_SHA256}" | sha256sum -c - \
-  && tar -xzf /tmp/bluadio.tar.gz -C /tmp/bluadio \
-  && install -m 0755 /tmp/bluadio/bluadio /usr/local/bin/bluadio \
-  && install -m 0644 /tmp/bluadio/LICENSE /tmp/bluadio/THIRD_PARTY_LICENSES.txt /usr/share/doc/bluadio/ \
-  && rm -rf /tmp/bluadio /tmp/bluadio.tar.gz
+COPY --from=builder /opt/bluadio /opt/bluadio
+COPY --from=builder /build/LICENSE /build/THIRD_PARTY.md /usr/share/doc/bluadio/
+RUN ln -s /opt/bluadio/bin/bluadio /usr/local/bin/bluadio
 
 COPY rootfs /
 
